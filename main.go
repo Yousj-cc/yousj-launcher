@@ -33,8 +33,8 @@ const (
 	// 大阪代理：国内直连 Modrinth 搜不到/下不动时走我们服务器转发
 	modrinthProxy    = "https://yousj.cc/launcher-api/modrinth"
 	modrinthCDNProxy = "https://yousj.cc/launcher-api/modrinth-cdn"
-	userAgent        = "YousjLauncher/1.0.13 (yousj.cc)"
-	launcherVersion  = "1.0.13"
+	userAgent        = "YousjLauncher/1.0.14 (yousj.cc)"
+	launcherVersion  = "1.0.14"
 	// Default Azure app for Microsoft sign-in (personal accounts,
 	// public client flow). Users can override it in settings.
 	defaultAzureClientID = "3b46c882-2f59-410a-837a-08ab40995fe8"

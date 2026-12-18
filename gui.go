@@ -72,13 +72,14 @@ type guiState struct {
 	selected   string
 	homeList   widget.List
 
-	versions   []string
-	verClicks  []widget.Clickable
-	verList    widget.List
-	loader     string
-	loaderBtns [3]widget.Clickable
-	verLoaded  bool
-	verErr     string
+	versions    []string
+	verClicks   []widget.Clickable
+	verList     widget.List
+	loader      string
+	loaderBtns  [4]widget.Clickable
+	thirdClicks []widget.Clickable
+	verLoaded   bool
+	verErr      string
 
 	modQuery     widget.Editor
 	modSearchBtn widget.Clickable
@@ -589,8 +590,8 @@ func (g *guiState) loadVersions() {
 }
 
 func (g *guiState) pageVersions(gtx layout.Context) layout.Dimensions {
-	loaders := []string{"vanilla", "fabric", "forge"}
-	loaderLabels := []string{"原版", "Fabric", "Forge"}
+	loaders := []string{"vanilla", "fabric", "forge", "thirdparty"}
+	loaderLabels := []string{"原版", "Fabric", "Forge", "第三方"}
 	for i, l := range loaders {
 		if g.loaderBtns[i].Clicked(gtx) {
 			g.loader = l
@@ -612,6 +613,9 @@ func (g *guiState) pageVersions(gtx layout.Context) layout.Dimensions {
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if g.loader == "thirdparty" {
+				return g.pageThirdParty(gtx)
+			}
 			if g.verErr != "" {
 				return g.label(gtx, 14, colAmber, "版本列表拉取失败："+g.verErr)
 			}
@@ -648,6 +652,70 @@ func (g *guiState) pageVersions(gtx layout.Context) layout.Dimensions {
 			})
 		}),
 	)
+}
+
+// pageThirdParty lists third-party rewrites / voxel games. Each card
+// says plainly what it is (server vs client vs independent game) and
+// whether it can join Minecraft servers; downloadable ones install
+// from the official source into YousjData/thirdparty and launch.
+func (g *guiState) pageThirdParty(gtx layout.Context) layout.Dimensions {
+	if len(g.thirdClicks) < len(thirdPartyGames) {
+		g.thirdClicks = make([]widget.Clickable, len(thirdPartyGames))
+	}
+	return material.List(g.th, &g.verList).Layout(gtx, len(thirdPartyGames), func(gtx layout.Context, i int) layout.Dimensions {
+		tp := thirdPartyGames[i]
+		installed := thirdPartyInstalled(tp)
+		if g.thirdClicks[i].Clicked(gtx) {
+			if tp.URL == "" {
+				g.status = tp.Name + " 没有现成成品可下载，要自己写代码编译；想玩 Rust 重写的服下 Pumpkin"
+			} else {
+				runJobAsync("第三方", func() error { return installAndLaunchThirdParty(tp) })
+			}
+		}
+		btnText := "下载并启动"
+		if installed {
+			btnText = "启动"
+		} else if tp.URL == "" {
+			btnText = "无成品"
+		}
+		return layout.Inset{Bottom: unit.Dp(8), Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					paint.FillShape(gtx.Ops, colCard, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(12)).Op(gtx.Ops))
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								tag := tp.Tag
+								if tp.Size != "" {
+									tag += " · " + tp.Size
+								}
+								if installed {
+									tag += " · 已下载"
+								}
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return g.label(gtx, 17, colCream, tp.Name)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return g.label(gtx, 13, colAmber, tag)
+									}),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return g.label(gtx, 13, colMuted, tp.Desc)
+									}),
+								)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return g.btn(gtx, &g.thirdClicks[i], btnText, tp.URL != "")
+							}),
+						)
+					})
+				})
+		})
+	})
 }
 
 func formatDownloads(n int) string {
