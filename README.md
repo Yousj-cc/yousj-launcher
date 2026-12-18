@@ -6,8 +6,8 @@
 
 ## 下载
 
-- 最新版：https://yousj.cc/h4W37FuhtEzP （v1.0.8，自有传文件，48 小时有效）
-- 或到本仓库 Releases 下载 `YousjLauncher-v1.0.8.zip`，解压双击 `YousjLauncher.exe` 即可，免安装
+- 最新版安装包：https://yousj.cc/1_rNOQqR35NC （v1.0.11，自有传文件，48 小时有效）；便携版：https://yousj.cc/w6s3SgMFJ-wX
+- 或到本仓库 Releases 下载 `YousjLauncher-v1.0.11.zip`，解压双击 `YousjLauncher.exe` 即可，免安装
 
 ## 功能
 
@@ -15,6 +15,8 @@
 - 微软正版登录：点一下自动复制设备码并打开浏览器，Ctrl+V 粘贴按回车登录
 - 版本下载：原版 / Fabric / Forge，游戏文件走 Mojang 官方源，加载器走各自官方源，下完自动识别
 - 模组：中英文搜索（sodium / 光影 / 小地图），结果带头像、作者、下载量；点下载从 Modrinth 官方源下到待安装区，再去「设置」里的模组页选版本安装，可启用/禁用
+- 一键真实光影+布娃娃：选好版本点一下，自动装 Fabric+Iris+Sodium+Complementary Unbound（最真实，默认开启）+BSL 备选+Ragdolls 布娃娃，全走 Modrinth 官方源；光影和布娃娃是客户端的，Paper 服务器不用装，进服照样生效
+- 模组搜索同时搜模组/光影包/资源包，结果标类型，光影包直接下到 shaderpacks
 - 服务器：点一下直接启动游戏并自动进联机，离线账号也能进
 - 卸载游戏：「设置」里每个已装版本有卸载按钮，二次确认，存档默认保留，也可选连存档一起删，不影响其他版本和账号
 - 检查更新：右下角按钮，有新版直接下载并重启，只换 EXE，账号/存档/模组/设置全保留

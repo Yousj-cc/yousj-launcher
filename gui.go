@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	_ "image/gif"
+	"path/filepath"
 	_ "image/jpeg"
 	_ "image/png"
 	"strconv"
@@ -47,7 +48,7 @@ var (
 )
 
 type modHit struct {
-	ID, Slug, Title, Author, Desc, IconURL string
+	ID, Slug, Title, Author, Desc, IconURL, Type string
 	Downloads, Followers                   int
 	icon                                   paint.ImageOp
 	iconOK                                 bool
@@ -65,6 +66,8 @@ type guiState struct {
 	msBtn     widget.Clickable
 	launchBtn widget.Clickable
 	joinBtn   widget.Clickable
+	packBtn   widget.Clickable
+	packMsg   string
 
 	installed  []InstalledVersion
 	instClicks []widget.Clickable
@@ -497,6 +500,18 @@ func (g *guiState) rowBtn(gtx layout.Context, click *widget.Clickable, s string,
 	})
 }
 
+func typeName(t string) string {
+	switch t {
+	case "shader":
+		return "光影包"
+	case "resourcepack":
+		return "资源包"
+	case "modpack":
+		return "整合包"
+	}
+	return "模组"
+}
+
 func loaderName(l string) string {
 	switch l {
 	case "fabric":
@@ -508,6 +523,19 @@ func loaderName(l string) string {
 }
 
 func (g *guiState) pageHome(gtx layout.Context) layout.Dimensions {
+	if g.packBtn.Clicked(gtx) && g.selected != "" {
+		base := readProfileMeta(g.selected).Base
+		g.packMsg = "正在装 Fabric+Iris+Sodium+Unbound 光影+BSL+Ragdolls 布娃娃…"
+		runJobAsync("一键真实光影+布娃娃", func() error {
+			profileID, err := installRealisticPack(base)
+			g.refreshInstalled()
+			if err == nil && profileID != "" {
+				g.selected = profileID
+				g.packMsg = "装好了，选中 " + profileID + " 点启动游戏，光影默认开"
+			}
+			return err
+		})
+	}
 	if g.launchBtn.Clicked(gtx) && g.selected != "" {
 		g.saveFromEditors()
 		id := g.selected
@@ -529,6 +557,21 @@ func (g *guiState) pageHome(gtx layout.Context) layout.Dimensions {
 				return g.label(gtx, 15, colCream, "还没装游戏，去「版本下载」选一个")
 			}
 			return g.btn(gtx, &g.launchBtn, "▶ 启动游戏  "+g.selected, true)
+		}),
+		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if g.selected == "" {
+				return layout.Dimensions{}
+			}
+			base := readProfileMeta(g.selected).Base
+			return g.btn(gtx, &g.packBtn, "✿ 一键真实光影+布娃娃（给 "+base+" 装）", false)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			msg := "光影和布娃娃是装在你电脑客户端的，服务器是 Paper 不用装，进我们服务器照样生效；Unbound 最真实默认开，BSL 是备选，进游戏视频设置里可换"
+			if g.packMsg != "" {
+				msg = g.packMsg + "。" + msg
+			}
+			return g.label(gtx, 13, colMuted, msg)
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -737,9 +780,26 @@ func (g *guiState) pageMods(gtx layout.Context) layout.Dimensions {
 				return material.List(g.th, &g.modList).Layout(gtx, len(g.modHits), func(gtx layout.Context, i int) layout.Dimensions {
 					h := g.modHits[i]
 					if i < len(g.modHitClicks) && g.modHitClicks[i].Clicked(gtx) {
-						pm := PendingMod{ProjectID: h.ID, Slug: h.Slug, Title: h.Title, Author: h.Author, IconURL: h.IconURL}
+						pm := PendingMod{ProjectID: h.ID, Slug: h.Slug, Title: h.Title, Author: h.Author, IconURL: h.IconURL, Type: h.Type}
 						g.modMsg = "正在从官方源下载 " + h.Title + "…"
-						runJobAsync("下载模组", func() error {
+						sel := g.selected
+						runJobAsync("下载", func() error {
+							// Shader / resource packs go straight into the
+							// selected profile's own folder.
+							if (h.Type == "shader" || h.Type == "resourcepack") && sel != "" {
+								folder, loader := "shaderpacks", "iris"
+								if h.Type == "resourcepack" {
+									folder, loader = "resourcepacks", "minecraft"
+								}
+								base := readProfileMeta(sel).Base
+								fn, err := installModrinthFile([]string{h.ID}, base, loader,
+									filepath.Join(instanceDir(sel), folder), true)
+								if err == nil {
+									g.modMsg = h.Title + " 已下载到 " + sel + " 的 " + folder + "（" + fn + "）"
+									setJob("done", "下载", g.modMsg, 100)
+								}
+								return err
+							}
 							err := modrinthDownloadPending(pm)
 							g.refreshPending()
 							if err == nil {
@@ -772,7 +832,7 @@ func (g *guiState) pageMods(gtx layout.Context) layout.Dimensions {
 												}),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 													return g.label(gtx, 13, colAmber,
-														fmt.Sprintf("作者 %s · 下载 %s · 关注 %s", h.Author, formatDownloads(h.Downloads), formatDownloads(h.Followers)))
+														fmt.Sprintf("[%s] 作者 %s · 下载 %s · 关注 %s", typeName(h.Type), h.Author, formatDownloads(h.Downloads), formatDownloads(h.Followers)))
 												}),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 													return g.label(gtx, 13, colMuted, desc)
@@ -827,6 +887,7 @@ func (g *guiState) searchMods() {
 				IconURL   string `json:"icon_url"`
 				Downloads int    `json:"downloads"`
 				Followers int    `json:"follows"`
+				Type      string `json:"project_type"`
 			} `json:"hits"`
 		}
 		if json.Unmarshal(raw, &out) != nil || len(out.Hits) == 0 {
@@ -839,6 +900,7 @@ func (g *guiState) searchMods() {
 			g.modHits = append(g.modHits, modHit{
 				ID: h.ProjectID, Slug: h.Slug, Title: h.Title, Author: h.Author,
 				Desc: h.Desc, IconURL: h.IconURL, Downloads: h.Downloads, Followers: h.Followers,
+				Type: h.Type,
 			})
 		}
 		g.modHitClicks = make([]widget.Clickable, len(g.modHits))

@@ -30,8 +30,8 @@ const (
 	manifestURL     = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 	fabricMeta      = "https://meta.fabricmc.net/v2"
 	modrinthAPI     = "https://api.modrinth.com/v2"
-	userAgent       = "YousjLauncher/1.0.10 (yousj.cc)"
-	launcherVersion = "1.0.10"
+	userAgent       = "YousjLauncher/1.0.11 (yousj.cc)"
+	launcherVersion = "1.0.11"
 	// Default Azure app for Microsoft sign-in (personal accounts,
 	// public client flow). Users can override it in settings.
 	defaultAzureClientID = "3b46c882-2f59-410a-837a-08ab40995fe8"
@@ -1400,7 +1400,9 @@ func normalizeModQuery(query string) (string, bool) {
 // install time instead.
 func modrinthSearch(query string) (json.RawMessage, string, bool, error) {
 	q, fallback := normalizeModQuery(query)
-	facets := [][]string{{"project_type:mod"}}
+	// Mods AND shader packs AND resource packs: Complementary Unbound / BSL
+	// are project_type=shader on Modrinth, searching mod-only hid them.
+	facets := [][]string{{"project_type:mod", "project_type:shader", "project_type:resourcepack"}}
 	fb, _ := json.Marshal(facets)
 	u := fmt.Sprintf("%s/search?query=%s&limit=30&index=downloads&facets=%s",
 		modrinthAPI, url.QueryEscape(q), url.QueryEscape(string(fb)))
@@ -1477,6 +1479,7 @@ func modrinthInstall(projectID, profileID string) error {
 
 type PendingMod struct {
 	ProjectID     string   `json:"projectId"`
+	Type          string   `json:"type,omitempty"` // mod|shader|resourcepack
 	Slug          string   `json:"slug"`
 	Title         string   `json:"title"`
 	Author        string   `json:"author"`
@@ -1579,6 +1582,20 @@ func installPendingMod(projectID, profileID string) error {
 		return err
 	}
 	meta := readProfileMeta(profileID)
+	// Shader / resource packs go to their own folders, not mods/.
+	if pm.Type == "shader" || pm.Type == "resourcepack" {
+		folder, loader := "shaderpacks", "iris"
+		if pm.Type == "resourcepack" {
+			folder, loader = "resourcepacks", "minecraft"
+		}
+		dest := filepath.Join(instanceDir(profileID), folder)
+		if _, err := installModrinthFile([]string{pm.ProjectID}, meta.Base, loader, dest, true); err != nil {
+			return err
+		}
+		os.RemoveAll(dir)
+		setJob("done", "安装", "完成："+pm.Title+" 已放入 "+profileID+" 的 "+folder, 100)
+		return nil
+	}
 	if meta.Loader == "" || meta.Loader == "vanilla" {
 		return fmt.Errorf("%s 是原版，没有模组加载器，先下载 Fabric 或 Forge 版再装模组", profileID)
 	}
