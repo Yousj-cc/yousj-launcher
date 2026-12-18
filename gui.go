@@ -114,8 +114,10 @@ type guiState struct {
 	shortcutBtn            widget.Clickable
 	shortcutMsg            string
 
-	logList widget.List
-	status  string
+	logList    widget.List
+	copyLogBtn widget.Clickable
+	copyLogMsg string
+	status     string
 }
 
 func runGUI() {
@@ -1212,8 +1214,22 @@ func (g *guiState) pageLogs(gtx layout.Context) layout.Dimensions {
 	logMu.Lock()
 	lines := append([]string{}, logLines...)
 	logMu.Unlock()
+	if g.copyLogBtn.Clicked(gtx) {
+		if err := copyToClipboard(strings.Join(lines, "\r\n")); err != nil {
+			g.copyLogMsg = "复制失败：" + err.Error()
+		} else {
+			g.copyLogMsg = fmt.Sprintf("已复制全部日志（%d 行），Ctrl+V 粘贴发送", len(lines))
+		}
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "日志") }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "日志") }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 13, colAmber, g.copyLogMsg) }),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.btn(gtx, &g.copyLogBtn, "复制日志", true) }),
+			)
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if len(lines) == 0 {
 				return g.label(gtx, 14, colMuted, "暂无日志")

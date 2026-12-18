@@ -245,6 +245,28 @@ func rulesAllow(rules []Rule) bool {
 	return allowed
 }
 
+// nativeLibMatchesArch reports whether a natives classifier library is for
+// this machine. Mojang lists e.g. natives-windows AND natives-windows-arm64
+// with the same windows rule; extracting both flattens to the same DLL name
+// and the arm64 build overwrites the x64 one, which makes LWJGL fail to
+// initialize (26.x crash). Only the matching arch may be used.
+func nativeLibMatchesArch(name string) bool {
+	parts := strings.Split(name, ":")
+	if len(parts) < 4 || !strings.HasPrefix(parts[3], "natives-") {
+		return true
+	}
+	cls := parts[3]
+	switch runtime.GOARCH {
+	case "amd64":
+		return !strings.HasSuffix(cls, "-arm64") && !strings.HasSuffix(cls, "-x86") && !strings.HasSuffix(cls, "-arm32")
+	case "arm64":
+		return strings.HasSuffix(cls, "-arm64")
+	case "386":
+		return strings.HasSuffix(cls, "-x86")
+	}
+	return true
+}
+
 type Artifact struct {
 	Path string `json:"path"`
 	URL  string `json:"url"`
@@ -505,7 +527,7 @@ func installVanilla(id string) error {
 		tasks = append(tasks, dlTask{c.URL, filepath.Join(vdir, id+".jar"), c.Sha1})
 	}
 	for _, lib := range v.Libraries {
-		if !rulesAllow(lib.Rules) {
+		if !rulesAllow(lib.Rules) || !nativeLibMatchesArch(lib.Name) {
 			continue
 		}
 		p, u, sha := libArtifact(lib)
@@ -1031,7 +1053,7 @@ func buildLaunchCommand(id string) (string, []string, error) {
 	var cp []string
 	seenLib := map[string]bool{}
 	for _, lib := range v.Libraries {
-		if !rulesAllow(lib.Rules) {
+		if !rulesAllow(lib.Rules) || !nativeLibMatchesArch(lib.Name) {
 			continue
 		}
 		// dedupe by group:artifact (child first wins)
@@ -1161,6 +1183,15 @@ func extractNatives(jar, dest string) {
 	}
 	defer r.Close()
 	for _, f := range r.File {
+		// Jar entries live under e.g. windows/x64/... or windows/arm64/...;
+		// never let a wrong-arch DLL land in the natives dir.
+		slashed := strings.ToLower(strings.ReplaceAll(f.Name, "\\", "/"))
+		if runtime.GOARCH == "amd64" && (strings.Contains(slashed, "/arm64/") || strings.Contains(slashed, "/x86/")) {
+			continue
+		}
+		if runtime.GOARCH == "arm64" && strings.Contains(slashed, "/x64/") {
+			continue
+		}
 		name := filepath.Base(f.Name)
 		low := strings.ToLower(name)
 		if !(strings.HasSuffix(low, ".dll") || strings.HasSuffix(low, ".so") || strings.HasSuffix(low, ".dylib")) {
@@ -1710,6 +1741,19 @@ func main() {
 			if ascii := asciiDataDir(); ascii != "" {
 				dataDir = ascii
 				migrateDataDir(local, ascii)
+			}
+		}
+		// Installed under a read-only location (e.g. Program Files):
+		// data beside the EXE would fail to write, fall back to the
+		// per-user ASCII data directory.
+		if runtime.GOOS == "windows" && dataDir == local {
+			if err := os.MkdirAll(local, 0o755); err != nil {
+				dataDir = asciiDataDir()
+			} else if probe, err := os.CreateTemp(local, ".write-probe-*"); err != nil {
+				dataDir = asciiDataDir()
+			} else {
+				probe.Close()
+				os.Remove(probe.Name())
 			}
 		}
 	}

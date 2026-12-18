@@ -15,7 +15,8 @@ type RemoteConfig struct {
 	Servers       []RemoteServer `json:"servers"`
 	Announcement  string         `json:"announcement"`
 	LatestVersion string         `json:"latestVersion"`
-	DownloadURL   string         `json:"downloadUrl,omitempty"`
+	DownloadURL   string         `json:"downloadUrl,omitempty"` // installer exe
+	PortableURL   string         `json:"portableUrl,omitempty"` // portable zip, used by auto-update
 }
 
 var remoteConfig = RemoteConfig{

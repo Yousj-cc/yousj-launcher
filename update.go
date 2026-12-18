@@ -69,7 +69,13 @@ func checkAndUpdate() (string, error) {
 	if cfg.LatestVersion == "" || !versionNewer(cfg.LatestVersion, launcherVersion) {
 		return "已是最新版 v" + launcherVersion, nil
 	}
-	if cfg.DownloadURL == "" {
+	// downloadUrl points at the installer; auto-update swaps the EXE from
+	// the portable zip when available.
+	updateURL := cfg.PortableURL
+	if updateURL == "" {
+		updateURL = cfg.DownloadURL
+	}
+	if updateURL == "" {
 		return "", fmt.Errorf("有新版 v%s，但远程配置没填下载地址", cfg.LatestVersion)
 	}
 	setJob("running", "更新", "下载 v"+cfg.LatestVersion+"…", 20)
@@ -78,7 +84,7 @@ func checkAndUpdate() (string, error) {
 	zipPath := filepath.Join(updDir, "YousjLauncher-v"+cfg.LatestVersion+".zip")
 	// Always fetch fresh; remove any stale partial from a previous try.
 	os.Remove(zipPath)
-	if err := downloadFile(cfg.DownloadURL, zipPath, ""); err != nil {
+	if err := downloadFile(updateURL, zipPath, ""); err != nil {
 		return "", fmt.Errorf("下载更新失败：%v", err)
 	}
 	newExe := filepath.Join(updDir, "YousjLauncher-new.exe")
