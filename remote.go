@@ -20,7 +20,7 @@ type RemoteConfig struct {
 
 var remoteConfig = RemoteConfig{
 	Servers:       []RemoteServer{{Name: "Yousj 服务器", Host: "yousj.cc", Port: 25565, Desc: "我们自己的服务器，离线可进"}},
-	LatestVersion: "1.0.6",
+	LatestVersion: "1.0.7",
 }
 
 func fetchRemoteConfig() {

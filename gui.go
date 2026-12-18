@@ -95,6 +95,7 @@ type guiState struct {
 	installFor    string // pending project id awaiting target choice in settings
 	installClicks []widget.Clickable
 	settingsList  widget.List
+	pageList      widget.List // whole settings page scroll
 	updateBtn     widget.Clickable
 
 	uninstallClicks []widget.Clickable
@@ -169,6 +170,7 @@ func newGUI(w *app.Window) *guiState {
 	g.serverList.Axis = layout.Vertical
 	g.logList.Axis = layout.Vertical
 	g.settingsList.Axis = layout.Vertical
+	g.pageList.Axis = layout.Vertical
 	g.gamesList.Axis = layout.Vertical
 	g.selected = settings.Selected
 	g.refreshInstalled()
@@ -890,13 +892,18 @@ func (g *guiState) pageServers(gtx layout.Context) layout.Dimensions {
 	)
 }
 
+// pageSettings is ONE scrollable list for the whole page (fields,
+// uninstall section, pending mods, footer) so the wheel and the
+// scrollbar can always reach the bottom buttons, however many mods
+// or installed versions there are. Nested lists used to trap the
+// scroll and hide the lower buttons.
 func (g *guiState) pageSettings(gtx layout.Context) layout.Dimensions {
 	if g.saveBtn.Clicked(gtx) {
 		g.saveFromEditors()
 		g.saveMsg = "已保存"
 	}
-	field := func(label string, ed *widget.Editor, hint string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	field := func(label string, ed *widget.Editor, hint string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 14, colMuted, label) }),
@@ -904,99 +911,165 @@ func (g *guiState) pageSettings(gtx layout.Context) layout.Dimensions {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.editor(gtx, ed, hint) }),
 				)
 			})
-		})
+		}
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "设置") }),
+	section := func(title, sub string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(18), Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 20, colCream, title) }),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 13, colMuted, sub) }),
+				)
+			})
+		}
+	}
+	items := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "设置") },
 		field("内存 MB（4096 = 4GB）", &g.memEd, "4096"),
 		field("Java 路径（留空自动找/自动下载）", &g.javaEd, "留空即可"),
 		field("Azure Client ID（已内置默认，可改成自己的）", &g.azureEd, defaultAzureClientID),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.btn(gtx, &g.saveBtn, "保存设置", true) }),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 14, colAmber, g.saveMsg) }),
 			)
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 20, colCream, "已装游戏（卸载）")
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 13, colMuted, "卸载只删这个版本和它的实例，不影响其他版本和账号；存档默认保留")
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-		layout.Rigid(g.uninstallSection),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 20, colCream, "模组（待安装）") }),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 13, colMuted, "在「模组」页下载的模组先到这里，点安装再选装到哪个版本")
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if g.installFor != "" {
-				return g.pickInstallTarget(gtx)
+		},
+		section("已装游戏（卸载）", "卸载只删这个版本和它的实例，不影响其他版本和账号；存档默认保留"),
+	}
+	if g.uninstallFor != "" {
+		items = append(items, g.uninstallConfirm)
+	} else if len(g.installed) == 0 {
+		items = append(items, func(gtx layout.Context) layout.Dimensions {
+			return g.label(gtx, 14, colMuted, "还没装游戏，去「版本下载」选一个")
+		})
+	} else {
+		for i := range g.installed {
+			i := i
+			items = append(items, func(gtx layout.Context) layout.Dimensions {
+				return g.uninstallRow(gtx, i)
+			})
+		}
+	}
+	items = append(items, section("模组（待安装）", "在「模组」页下载的模组先到这里，点安装再选装到哪个版本"))
+	if g.installFor != "" {
+		title := g.installFor
+		for _, pm := range g.pending {
+			if pm.ProjectID == g.installFor {
+				title = pm.Title
 			}
-			if len(g.pending) == 0 {
-				return g.label(gtx, 14, colMuted, "待安装区是空的，去「模组」页搜一个下载")
-			}
-			return material.List(g.th, &g.settingsList).Layout(gtx, len(g.pending), func(gtx layout.Context, i int) layout.Dimensions {
-				pm := g.pending[i]
-				if i < len(g.pendingClicks) && g.pendingClicks[i].Clicked(gtx) {
-					if len(g.installed) == 0 {
-						g.saveMsg = "先下载一个游戏版本"
-					} else {
-						g.installFor = pm.ProjectID
-						g.installClicks = make([]widget.Clickable, len(g.installed))
-					}
-				}
-				var icon paint.ImageOp
-				var iconOK bool
-				if i < len(g.pendingIcons) {
-					icon, iconOK = g.pendingIcons[i], g.pendingIconOK[i]
-				}
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Background{}.Layout(gtx,
-						func(gtx layout.Context) layout.Dimensions {
-							paint.FillShape(gtx.Ops, colCard, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(12)).Op(gtx.Ops))
-							return layout.Dimensions{Size: gtx.Constraints.Min}
-						},
-						func(gtx layout.Context) layout.Dimensions {
-							return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return g.modIcon(gtx, icon, iconOK, pm.Title)
-									}),
-									layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-										return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return g.label(gtx, 17, colCream, pm.Title)
-											}),
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return g.label(gtx, 13, colAmber, "作者 "+pm.Author+" · "+pm.VersionNumber)
-											}),
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return g.label(gtx, 13, colMuted, pm.Filename)
-											}),
-										)
-									}),
-									layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return g.btn(gtx, &g.pendingClicks[i], "安装", true)
-									}),
-								)
-							})
-						})
+		}
+		items = append(items, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return g.label(gtx, 16, colCream, "把 "+title+" 装到哪个版本？")
+			})
+		})
+		for i := range g.installed {
+			i := i
+			items = append(items, func(gtx layout.Context) layout.Dimensions {
+				return g.installTargetRow(gtx, i)
+			})
+		}
+	} else if len(g.pending) == 0 {
+		items = append(items, func(gtx layout.Context) layout.Dimensions {
+			return g.label(gtx, 14, colMuted, "待安装区是空的，去「模组」页搜一个下载")
+		})
+	} else {
+		for i := range g.pending {
+			i := i
+			items = append(items, func(gtx layout.Context) layout.Dimensions {
+				return g.pendingRow(gtx, i)
+			})
+		}
+	}
+	items = append(items,
+		func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Height: unit.Dp(18)}.Layout(gtx) },
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: unit.Dp(24)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return g.label(gtx, 13, colMuted, "数据目录："+dataDir+"（更新只换 EXE，这里面的账号、存档、模组、设置全保留）")
+			})
+		},
+	)
+	// Right inset keeps content clear of the draggable scrollbar.
+	return layout.Inset{Right: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return material.List(g.th, &g.pageList).Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+			return items[i](gtx)
+		})
+	})
+}
+
+func (g *guiState) pendingRow(gtx layout.Context, i int) layout.Dimensions {
+	pm := g.pending[i]
+	if i < len(g.pendingClicks) && g.pendingClicks[i].Clicked(gtx) {
+		if len(g.installed) == 0 {
+			g.saveMsg = "先下载一个游戏版本"
+		} else {
+			g.installFor = pm.ProjectID
+			g.installClicks = make([]widget.Clickable, len(g.installed))
+		}
+	}
+	var icon paint.ImageOp
+	var iconOK bool
+	if i < len(g.pendingIcons) {
+		icon, iconOK = g.pendingIcons[i], g.pendingIconOK[i]
+	}
+	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				paint.FillShape(gtx.Ops, colCard, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(12)).Op(gtx.Ops))
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return g.modIcon(gtx, icon, iconOK, pm.Title)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return g.label(gtx, 17, colCream, pm.Title)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return g.label(gtx, 13, colAmber, "作者 "+pm.Author+" · "+pm.VersionNumber)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return g.label(gtx, 13, colMuted, pm.Filename)
+								}),
+							)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return g.btn(gtx, &g.pendingClicks[i], "安装", true)
+						}),
+					)
 				})
 			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 13, colMuted, "数据目录："+dataDir+"（更新只换 EXE，这里面的账号、存档、模组、设置全保留）")
-		}),
-	)
+	})
+}
+
+func (g *guiState) installTargetRow(gtx layout.Context, i int) layout.Dimensions {
+	iv := g.installed[i]
+	if i < len(g.installClicks) && g.installClicks[i].Clicked(gtx) {
+		pid, target := g.installFor, iv.ID
+		g.installFor = ""
+		runJobAsync("安装模组", func() error {
+			err := installPendingMod(pid, target)
+			g.refreshPending()
+			g.refreshInstalled()
+			if err == nil {
+				g.saveMsg = "已装到 " + target + "，去「模组」页可启用/禁用"
+				g.modMsg = ""
+			}
+			return err
+		})
+	}
+	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return g.rowBtn(gtx, &g.installClicks[i],
+			fmt.Sprintf("装到 %s   %s · 已有模组 %d 个", iv.ID, loaderName(iv.Loader), iv.Mods), true)
+	})
 }
 
 func (g *guiState) doUninstall(deleteSaves bool) {
@@ -1018,131 +1091,89 @@ func (g *guiState) doUninstall(deleteSaves bool) {
 	})
 }
 
-// uninstallSection lists installed versions with an uninstall button each;
-// clicking one switches to a confirmation panel (keep saves by default,
-// optionally delete saves too, or cancel).
-func (g *guiState) uninstallSection(gtx layout.Context) layout.Dimensions {
-	if g.uninstallFor != "" {
-		if g.uninstallKeep.Clicked(gtx) {
-			g.doUninstall(false)
-		}
-		if g.uninstallAll.Clicked(gtx) {
-			g.doUninstall(true)
-		}
-		if g.uninstallCancel.Clicked(gtx) {
-			g.uninstallFor = ""
-		}
-		id := g.uninstallFor
+// uninstallConfirm is the confirmation panel for one version (keep
+// saves by default, optionally delete saves too, or cancel).
+func (g *guiState) uninstallConfirm(gtx layout.Context) layout.Dimensions {
+	if g.uninstallKeep.Clicked(gtx) {
+		g.doUninstall(false)
+	}
+	if g.uninstallAll.Clicked(gtx) {
+		g.doUninstall(true)
+	}
+	if g.uninstallCancel.Clicked(gtx) {
+		g.uninstallFor = ""
+	}
+	id := g.uninstallFor
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			paint.FillShape(gtx.Ops, colCard, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(12)).Op(gtx.Ops))
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return g.label(gtx, 17, colCream, "确定卸载 "+id+"？")
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return g.label(gtx, 13, colMuted, "会删除这个版本的游戏文件和实例（模组、配置一起删），不影响其他版本和账号数据。存档默认保留，重装这个版本还能接着玩；选「连存档一起删」则存档也删掉，删了找不回。")
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return g.btn(gtx, &g.uninstallKeep, "卸载，保留存档", true)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return g.btn(gtx, &g.uninstallAll, "卸载，连存档一起删", false)
+							}),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return g.btn(gtx, &g.uninstallCancel, "取消", false)
+							}),
+						)
+					}),
+				)
+			})
+		})
+}
+
+func (g *guiState) uninstallRow(gtx layout.Context, i int) layout.Dimensions {
+	iv := g.installed[i]
+	if i < len(g.uninstallClicks) && g.uninstallClicks[i].Clicked(gtx) {
+		g.uninstallFor = iv.ID
+		g.saveMsg = ""
+	}
+	return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				paint.FillShape(gtx.Ops, colCard, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(12)).Op(gtx.Ops))
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(unit.Dp(14)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return g.label(gtx, 17, colCream, "确定卸载 "+id+"？")
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return g.label(gtx, 13, colMuted, "会删除这个版本的游戏文件和实例（模组、配置一起删），不影响其他版本和账号数据。存档默认保留，重装这个版本还能接着玩；选「连存档一起删」则存档也删掉，删了找不回。")
-						}),
-						layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return g.btn(gtx, &g.uninstallKeep, "卸载，保留存档", true)
+									return g.label(gtx, 17, colCream, iv.ID)
 								}),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return g.btn(gtx, &g.uninstallAll, "卸载，连存档一起删", false)
-								}),
-								layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return g.btn(gtx, &g.uninstallCancel, "取消", false)
+									return g.label(gtx, 13, colMuted,
+										fmt.Sprintf("%s · 模组 %d 个", loaderName(iv.Loader), iv.Mods))
 								}),
 							)
+						}),
+						layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return g.btn(gtx, &g.uninstallClicks[i], "卸载", false)
 						}),
 					)
 				})
 			})
-	}
-	if len(g.installed) == 0 {
-		return g.label(gtx, 14, colMuted, "还没装游戏，去「版本下载」选一个")
-	}
-	gtx.Constraints.Max.Y = gtx.Dp(168)
-	return material.List(g.th, &g.gamesList).Layout(gtx, len(g.installed), func(gtx layout.Context, i int) layout.Dimensions {
-		iv := g.installed[i]
-		if i < len(g.uninstallClicks) && g.uninstallClicks[i].Clicked(gtx) {
-			g.uninstallFor = iv.ID
-			g.saveMsg = ""
-		}
-		return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					paint.FillShape(gtx.Ops, colCard, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(12)).Op(gtx.Ops))
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(unit.Dp(12)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return g.label(gtx, 17, colCream, iv.ID)
-									}),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return g.label(gtx, 13, colMuted,
-											fmt.Sprintf("%s · 模组 %d 个", loaderName(iv.Loader), iv.Mods))
-									}),
-								)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return g.btn(gtx, &g.uninstallClicks[i], "卸载", false)
-							}),
-						)
-					})
-				})
-		})
 	})
-}
-
-func (g *guiState) pickInstallTarget(gtx layout.Context) layout.Dimensions {
-	title := g.installFor
-	for _, pm := range g.pending {
-		if pm.ProjectID == g.installFor {
-			title = pm.Title
-		}
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 16, colCream, "把 "+title+" 装到哪个版本？")
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return material.List(g.th, &g.settingsList).Layout(gtx, len(g.installed), func(gtx layout.Context, i int) layout.Dimensions {
-				iv := g.installed[i]
-				if i < len(g.installClicks) && g.installClicks[i].Clicked(gtx) {
-					pid, target := g.installFor, iv.ID
-					g.installFor = ""
-					runJobAsync("安装模组", func() error {
-						err := installPendingMod(pid, target)
-						g.refreshPending()
-						g.refreshInstalled()
-						if err == nil {
-							g.saveMsg = "已装到 " + target + "，去「模组」页可启用/禁用"
-							g.modMsg = ""
-						}
-						return err
-					})
-				}
-				return g.rowBtn(gtx, &g.installClicks[i],
-					fmt.Sprintf("装到 %s   %s · 已有模组 %d 个", iv.ID, loaderName(iv.Loader), iv.Mods), true)
-			})
-		}),
-	)
 }
 
 func (g *guiState) pageLogs(gtx layout.Context) layout.Dimensions {

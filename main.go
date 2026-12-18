@@ -30,8 +30,8 @@ const (
 	manifestURL     = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 	fabricMeta      = "https://meta.fabricmc.net/v2"
 	modrinthAPI     = "https://api.modrinth.com/v2"
-	userAgent       = "YousjLauncher/1.0.6 (yousj.cc)"
-	launcherVersion = "1.0.6"
+	userAgent       = "YousjLauncher/1.0.7 (yousj.cc)"
+	launcherVersion = "1.0.7"
 	// Default Azure app for Microsoft sign-in (personal accounts,
 	// public client flow). Users can override it in settings.
 	defaultAzureClientID = "3b46c882-2f59-410a-837a-08ab40995fe8"
@@ -1118,7 +1118,7 @@ func buildLaunchCommand(id string) (string, []string, error) {
 	if mem <= 0 {
 		mem = 4096
 	}
-	args := []string{fmt.Sprintf("-Xmx%dM", mem), "-Dfile.encoding=UTF-8"}
+	args := []string{fmt.Sprintf("-Xmx%dM", mem), "-Dfile.encoding=UTF-8", "-Dsun.jnu.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"}
 	var jvmArgs, gameArgs []string
 	if v.Arguments != nil {
 		jvmArgs = parseArgList(v.Arguments.JVM)
@@ -1167,9 +1167,8 @@ func extractNatives(jar, dest string) {
 			continue
 		}
 		target := filepath.Join(dest, name)
-		if _, err := os.Stat(target); err == nil {
-			continue
-		}
+		// Always re-extract: a previous crashed run may have left a
+		// truncated DLL behind, which makes LWJGL fail to initialize.
 		rc, err := f.Open()
 		if err != nil {
 			continue
@@ -1606,6 +1605,92 @@ func errStr(err error) string {
 	return err.Error()
 }
 
+func isASCIIPath(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if p[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// asciiDataDir returns a pure-ASCII data directory on Windows.
+func asciiDataDir() string {
+	if la := os.Getenv("LOCALAPPDATA"); la != "" {
+		d := filepath.Join(la, "YousjLauncher", "YousjData")
+		if isASCIIPath(d) {
+			return d
+		}
+	}
+	drive := os.Getenv("SystemDrive")
+	if drive == "" {
+		drive = "C:"
+	}
+	return filepath.Join(drive+`\`, "YousjLauncherData")
+}
+
+// migrateDataDir copies the old beside-EXE YousjData into the new ASCII
+// location. Existing newer files in the destination win; the old copy is
+// left in place as a backup.
+func migrateDataDir(src, dst string) {
+	if src == dst {
+		return
+	}
+	if _, err := os.Stat(src); err != nil {
+		return
+	}
+	copied := 0
+	filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil || rel == "." {
+			return nil
+		}
+		// Skip natives: they are re-extracted fresh at launch and a
+		// stale copy is exactly what crashed LWJGL.
+		if info.IsDir() && info.Name() == "natives" {
+			return filepath.SkipDir
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			os.MkdirAll(target, 0o755)
+			return nil
+		}
+		if st, err := os.Stat(target); err == nil && !info.ModTime().After(st.ModTime()) {
+			return nil
+		}
+		os.MkdirAll(filepath.Dir(target), 0o755)
+		in, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer in.Close()
+		tmp := target + ".migrating"
+		out, err := os.Create(tmp)
+		if err != nil {
+			return nil
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			os.Remove(tmp)
+			return nil
+		}
+		out.Close()
+		os.Chtimes(tmp, info.ModTime(), info.ModTime())
+		if os.Rename(tmp, target) == nil {
+			copied++
+		} else {
+			os.Remove(tmp)
+		}
+		return nil
+	})
+	if copied > 0 {
+		logf("已把旧数据目录迁移到纯英文路径 %s（%d 个文件，旧目录保留作备份）", dst, copied)
+	}
+}
+
 func main() {
 	if maybeRunUpdateHelper() {
 		return
@@ -1614,7 +1699,19 @@ func main() {
 		dataDir = d
 	} else {
 		exe, _ := os.Executable()
-		dataDir = filepath.Join(filepath.Dir(exe), "YousjData")
+		local := filepath.Join(filepath.Dir(exe), "YousjData")
+		dataDir = local
+		// LWJGL/JVM native loading breaks under non-ASCII paths on
+		// Windows (GBK system encoding mangles e.g. a Chinese download
+		// folder, natives fail with NoClassDefFoundError). When the EXE
+		// sits in such a path, keep all game data in a pure-ASCII
+		// directory under %LOCALAPPDATA% and migrate the old YousjData.
+		if runtime.GOOS == "windows" && !isASCIIPath(local) {
+			if ascii := asciiDataDir(); ascii != "" {
+				dataDir = ascii
+				migrateDataDir(local, ascii)
+			}
+		}
 	}
 	os.MkdirAll(versionsDir(), 0o755)
 	os.MkdirAll(librariesDir(), 0o755)
