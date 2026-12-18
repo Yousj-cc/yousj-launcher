@@ -11,9 +11,9 @@ import (
 	"image"
 	"image/color"
 	_ "image/gif"
-	"path/filepath"
 	_ "image/jpeg"
 	_ "image/png"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -49,9 +49,9 @@ var (
 
 type modHit struct {
 	ID, Slug, Title, Author, Desc, IconURL, Type string
-	Downloads, Followers                   int
-	icon                                   paint.ImageOp
-	iconOK                                 bool
+	Downloads, Followers                         int
+	icon                                         paint.ImageOp
+	iconOK                                       bool
 }
 
 type guiState struct {
@@ -66,8 +66,6 @@ type guiState struct {
 	msBtn     widget.Clickable
 	launchBtn widget.Clickable
 	joinBtn   widget.Clickable
-	packBtn   widget.Clickable
-	packMsg   string
 
 	installed  []InstalledVersion
 	instClicks []widget.Clickable
@@ -523,19 +521,6 @@ func loaderName(l string) string {
 }
 
 func (g *guiState) pageHome(gtx layout.Context) layout.Dimensions {
-	if g.packBtn.Clicked(gtx) && g.selected != "" {
-		base := readProfileMeta(g.selected).Base
-		g.packMsg = "正在装 Fabric+Iris+Sodium+Unbound 光影+BSL+Ragdolls 布娃娃…"
-		runJobAsync("一键真实光影+布娃娃", func() error {
-			profileID, err := installRealisticPack(base)
-			g.refreshInstalled()
-			if err == nil && profileID != "" {
-				g.selected = profileID
-				g.packMsg = "装好了，选中 " + profileID + " 点启动游戏，光影默认开"
-			}
-			return err
-		})
-	}
 	if g.launchBtn.Clicked(gtx) && g.selected != "" {
 		g.saveFromEditors()
 		id := g.selected
@@ -557,21 +542,6 @@ func (g *guiState) pageHome(gtx layout.Context) layout.Dimensions {
 				return g.label(gtx, 15, colCream, "还没装游戏，去「版本下载」选一个")
 			}
 			return g.btn(gtx, &g.launchBtn, "▶ 启动游戏  "+g.selected, true)
-		}),
-		layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if g.selected == "" {
-				return layout.Dimensions{}
-			}
-			base := readProfileMeta(g.selected).Base
-			return g.btn(gtx, &g.packBtn, "✿ 一键真实光影+布娃娃（给 "+base+" 装）", false)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			msg := "光影和布娃娃是装在你电脑客户端的，服务器是 Paper 不用装，进我们服务器照样生效；Unbound 最真实默认开，BSL 是备选，进游戏视频设置里可换"
-			if g.packMsg != "" {
-				msg = g.packMsg + "。" + msg
-			}
-			return g.label(gtx, 13, colMuted, msg)
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(18)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -942,7 +912,7 @@ func (g *guiState) pageServers(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "用哪个版本进服务器") }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return g.label(gtx, 14, colMuted, "选一个已装版本，启动后自动进 yousj.cc:25565")
+				return g.label(gtx, 14, colMuted, "选一个已装版本，自动下载光影（Complementary Unbound）后进 yousj.cc:25565")
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
 		}
@@ -960,7 +930,14 @@ func (g *guiState) pageServers(gtx layout.Context) layout.Dimensions {
 				g.saveFromEditors()
 				id := iv.ID
 				go func() {
-					if err := launchGame(id, true); err != nil {
+					// 进服前自动检查下载光影（Fabric+Iris+Sodium+Complementary
+					// Unbound），装好启用再启动；已装的只校验跳过。
+					profileID, err := ensureShaderForJoin(id)
+					if err != nil {
+						failJob("进服光影", err)
+						return
+					}
+					if err := launchGame(profileID, true); err != nil {
 						failJob("进服务器", err)
 					}
 				}()
@@ -984,7 +961,7 @@ func (g *guiState) pageServers(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "服务器") }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 14, colMuted, "点服务器先选版本，再启动游戏自动进联机，离线账号也能进")
+			return g.label(gtx, 14, colMuted, "点服务器先选版本，每次进服自动检查下载光影（Fabric+Iris+Sodium+Complementary Unbound），装好启用再进联机，离线账号也能进")
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

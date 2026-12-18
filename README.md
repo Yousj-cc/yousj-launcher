@@ -6,8 +6,8 @@
 
 ## 下载
 
-- 最新版安装包：https://yousj.cc/1_rNOQqR35NC （v1.0.11，自有传文件，48 小时有效）；便携版：https://yousj.cc/w6s3SgMFJ-wX
-- 或到本仓库 Releases 下载 `YousjLauncher-v1.0.11.zip`，解压双击 `YousjLauncher.exe` 即可，免安装
+- 最新版安装包：https://yousj.cc/jCTHTDbH-qcQ （v1.0.13，自有传文件，48 小时有效）；便携版：https://yousj.cc/KWKXRm1FMu3z
+- 或到本仓库 Releases 下载 `YousjLauncher-v1.0.13.zip`，解压双击 `YousjLauncher.exe` 即可，免安装
 
 ## 功能
 

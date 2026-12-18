@@ -27,11 +27,14 @@ import (
 )
 
 const (
-	manifestURL     = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-	fabricMeta      = "https://meta.fabricmc.net/v2"
-	modrinthAPI     = "https://api.modrinth.com/v2"
-	userAgent       = "YousjLauncher/1.0.11 (yousj.cc)"
-	launcherVersion = "1.0.11"
+	manifestURL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+	fabricMeta  = "https://meta.fabricmc.net/v2"
+	modrinthAPI = "https://api.modrinth.com/v2"
+	// 大阪代理：国内直连 Modrinth 搜不到/下不动时走我们服务器转发
+	modrinthProxy    = "https://yousj.cc/launcher-api/modrinth"
+	modrinthCDNProxy = "https://yousj.cc/launcher-api/modrinth-cdn"
+	userAgent        = "YousjLauncher/1.0.13 (yousj.cc)"
+	launcherVersion  = "1.0.13"
 	// Default Azure app for Microsoft sign-in (personal accounts,
 	// public client flow). Users can override it in settings.
 	defaultAzureClientID = "3b46c882-2f59-410a-837a-08ab40995fe8"
@@ -92,10 +95,12 @@ func failJob(title string, err error) {
 	logf("[错误] %s: %v", title, err)
 }
 
+var apiClient = &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 16}, Timeout: 20 * time.Second}
+
 func httpGet(u string) ([]byte, error) {
 	req, _ := http.NewRequest("GET", u, nil)
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := dlClient.Do(req)
+	resp, err := apiClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +119,25 @@ func getJSON(u string, v any) error {
 	return json.Unmarshal(b, v)
 }
 
+// modrinthGet fetches a Modrinth API path (e.g. "search?query=iris"),
+// direct first, then via our Osaka proxy when direct fails or returns
+// something that is not JSON (国内直连常被拦成空结果/拦截页).
+func modrinthGet(path string) ([]byte, error) {
+	b, err := httpGet(modrinthAPI + "/" + path)
+	if err == nil && json.Valid(b) {
+		return b, nil
+	}
+	logf("[模组] Modrinth 直连失败，走大阪代理：%v", err)
+	b2, err2 := httpGet(modrinthProxy + "/" + path)
+	if err2 != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, err2
+	}
+	return b2, nil
+}
+
 // downloadFile downloads with sha1 (40 hex) or sha512 (128 hex) verification when given.
 func downloadFile(u, dest, sha string) error {
 	if st, err := os.Stat(dest); err == nil && st.Size() > 0 {
@@ -125,8 +149,15 @@ func downloadFile(u, dest, sha string) error {
 		return err
 	}
 	tmp := dest + ".part"
+	// Modrinth CDN 直连失败时走大阪代理镜像（校验照常，代理给错文件过不了 sha）。
+	urls := []string{u, u}
+	if strings.HasPrefix(u, "https://cdn.modrinth.com/") {
+		urls = append(urls, modrinthCDNProxy+"/"+strings.TrimPrefix(u, "https://cdn.modrinth.com/"),
+			modrinthCDNProxy+"/"+strings.TrimPrefix(u, "https://cdn.modrinth.com/"))
+	}
 	var lastErr error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < len(urls); attempt++ {
+		u = urls[attempt]
 		req, _ := http.NewRequest("GET", u, nil)
 		req.Header.Set("User-Agent", userAgent)
 		resp, err := dlClient.Do(req)
@@ -1387,7 +1418,7 @@ func normalizeModQuery(query string) (string, bool) {
 			b.WriteRune(' ')
 		}
 	}
-	out = strings.Join(strings.Fields(b.String()), " ")
+	out = strings.ToLower(strings.Join(strings.Fields(b.String()), " "))
 	if out == "" {
 		return "", true
 	}
@@ -1404,9 +1435,20 @@ func modrinthSearch(query string) (json.RawMessage, string, bool, error) {
 	// are project_type=shader on Modrinth, searching mod-only hid them.
 	facets := [][]string{{"project_type:mod", "project_type:shader", "project_type:resourcepack"}}
 	fb, _ := json.Marshal(facets)
-	u := fmt.Sprintf("%s/search?query=%s&limit=30&index=downloads&facets=%s",
-		modrinthAPI, url.QueryEscape(q), url.QueryEscape(string(fb)))
-	raw, err := httpGet(u)
+	path := fmt.Sprintf("search?query=%s&limit=30&index=downloads&facets=%s",
+		url.QueryEscape(q), url.QueryEscape(string(fb)))
+	raw, err := modrinthGet(path)
+	if err == nil && q != "" {
+		// 直连返回空结果也可能是被拦，换大阪代理再搜一次。
+		var probe struct {
+			TotalHits int `json:"total_hits"`
+		}
+		if json.Unmarshal(raw, &probe) != nil || probe.TotalHits == 0 {
+			if raw2, err2 := httpGet(modrinthProxy + "/" + path); err2 == nil && json.Valid(raw2) {
+				raw = raw2
+			}
+		}
+	}
 	return raw, q, fallback, err
 }
 
@@ -1437,14 +1479,18 @@ func (v modrinthVersion) primaryFile() (url, filename, sha512 string, ok bool) {
 }
 
 func modrinthVersions(projectID, mcVersion, loader string) ([]modrinthVersion, error) {
-	u := fmt.Sprintf("%s/project/%s/version", modrinthAPI, url.PathEscape(projectID))
+	path := fmt.Sprintf("project/%s/version", url.PathEscape(projectID))
 	if mcVersion != "" && loader != "" {
-		u += fmt.Sprintf("?game_versions=%s&loaders=%s",
+		path += fmt.Sprintf("?game_versions=%s&loaders=%s",
 			url.QueryEscape(fmt.Sprintf(`["%s"]`, mcVersion)),
 			url.QueryEscape(fmt.Sprintf(`["%s"]`, loader)))
 	}
+	raw, err := modrinthGet(path)
+	if err != nil {
+		return nil, err
+	}
 	var versions []modrinthVersion
-	if err := getJSON(u, &versions); err != nil {
+	if err := json.Unmarshal(raw, &versions); err != nil {
 		return nil, err
 	}
 	return versions, nil
