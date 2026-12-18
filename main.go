@@ -30,8 +30,8 @@ const (
 	manifestURL     = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 	fabricMeta      = "https://meta.fabricmc.net/v2"
 	modrinthAPI     = "https://api.modrinth.com/v2"
-	userAgent       = "YousjLauncher/1.0.9 (yousj.cc)"
-	launcherVersion = "1.0.9"
+	userAgent       = "YousjLauncher/1.0.10 (yousj.cc)"
+	launcherVersion = "1.0.10"
 	// Default Azure app for Microsoft sign-in (personal accounts,
 	// public client flow). Users can override it in settings.
 	defaultAzureClientID = "3b46c882-2f59-410a-837a-08ab40995fe8"

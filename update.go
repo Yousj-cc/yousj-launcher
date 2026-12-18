@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,26 +76,133 @@ func checkAndUpdate() (string, error) {
 	if cfg.DownloadURL == "" {
 		return "", fmt.Errorf("有新版 v%s，但远程配置没填安装包地址", cfg.LatestVersion)
 	}
-	setJob("running", "更新", "下载 v"+cfg.LatestVersion+" 安装包…", 20)
+	if runtime.GOOS != "windows" {
+		return "", fmt.Errorf("自动更新只支持 Windows")
+	}
+	setJob("running", "更新", "下载 v"+cfg.LatestVersion+" 安装包…", 5)
 	updDir := filepath.Join(dataDir, "update")
 	os.MkdirAll(updDir, 0o755)
 	setupPath := filepath.Join(updDir, "YousjLauncher-Setup-v"+cfg.LatestVersion+".exe")
 	os.Remove(setupPath)
-	if err := downloadFile(cfg.DownloadURL, setupPath, ""); err != nil {
-		return "", fmt.Errorf("下载安装包失败：%v", err)
+	if err := downloadSetup(cfg.DownloadURL, setupPath, cfg.LatestVersion); err != nil {
+		return "", err
 	}
-	if runtime.GOOS != "windows" {
-		return "", fmt.Errorf("自动更新只支持 Windows")
+	// Verify we really got a Windows installer EXE, not an error page or
+	// the portable zip (a wrong download used to fail silently on launch).
+	if err := verifySetupExe(setupPath); err != nil {
+		return "", err
 	}
-	setJob("running", "更新", "安装包已下载，正在打开安装引导，数据保留…", 90)
+	setJob("running", "更新", "安装包已下载，正在打开安装引导，数据保留…", 95)
+	logf("[更新] v%s 安装包 %s 下载完成，正在打开安装引导", cfg.LatestVersion, setupPath)
 	cmd := exec.Command(setupPath)
 	cmd.Dir = updDir
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("打开安装包失败：%v", err)
+		return "", fmt.Errorf("打开安装包失败：%v（安装包在 %s，可手动双击）", err, setupPath)
 	}
-	logf("[更新] v%s 安装包已打开，用户走安装/覆盖升级流程，数据目录 %s 原样保留", cfg.LatestVersion, dataDir)
+	// Confirm the installer actually stayed up before we exit; if it died
+	// instantly (blocked by antivirus etc.) say so instead of vanishing.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return "", fmt.Errorf("安装引导刚打开就退出了：%v（安装包在 %s，可手动双击，杀毒软件可能拦截）", err, setupPath)
+	case <-time.After(1200 * time.Millisecond):
+	}
+	logf("[更新] v%s 安装引导已打开，旧版将被自动关闭并覆盖，数据目录 %s 原样保留", cfg.LatestVersion, dataDir)
 	os.Exit(0)
 	return "", nil
+}
+
+func httpNewRequest(u string) (*http.Request, error) {
+	req, err := http.NewRequest("GET", u, nil)
+	if err == nil {
+		req.Header.Set("User-Agent", userAgent)
+	}
+	return req, err
+}
+
+// downloadSetup downloads the installer with visible progress so a slow
+// link never looks like "nothing happened".
+func downloadSetup(u, dest, version string) error {
+	tmp := dest + ".part"
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		req, _ := httpNewRequest(u)
+		resp, err := dlClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode != 200 {
+			resp.Body.Close()
+			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+			continue
+		}
+		f, err := os.Create(tmp)
+		if err != nil {
+			resp.Body.Close()
+			return fmt.Errorf("下载安装包失败：%v", err)
+		}
+		total := resp.ContentLength
+		var got int64
+		buf := make([]byte, 256*1024)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				if _, werr := f.Write(buf[:n]); werr != nil {
+					f.Close()
+					resp.Body.Close()
+					return fmt.Errorf("下载安装包失败：%v", werr)
+				}
+				got += int64(n)
+				pct := 50
+				if total > 0 {
+					pct = 5 + int(85*got/total)
+				}
+				setJob("running", "更新",
+					fmt.Sprintf("下载 v%s 安装包 %.1f/%.1f MB…", version,
+						float64(got)/1048576, float64(max64(total, got))/1048576), pct)
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				lastErr = rerr
+				break
+			}
+		}
+		f.Close()
+		resp.Body.Close()
+		if lastErr != nil {
+			continue
+		}
+		if err := os.Rename(tmp, dest); err != nil {
+			return fmt.Errorf("下载安装包失败：%v", err)
+		}
+		return nil
+	}
+	return fmt.Errorf("下载安装包失败：%v", lastErr)
+}
+
+func verifySetupExe(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("安装包下载后打不开：%v", err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	head := make([]byte, 2)
+	if _, err := io.ReadFull(f, head); err != nil || head[0] != 'M' || head[1] != 'Z' || st.Size() < 1<<20 {
+		return fmt.Errorf("下载到的不是安装包（大小 %d 字节），链接可能已过期，稍后再试", st.Size())
+	}
+	return nil
+}
+
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func extractExeFromZip(zipPath, dest string) error {
