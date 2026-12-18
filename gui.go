@@ -111,6 +111,8 @@ type guiState struct {
 	memEd, javaEd, azureEd widget.Editor
 	saveBtn                widget.Clickable
 	saveMsg                string
+	shortcutBtn            widget.Clickable
+	shortcutMsg            string
 
 	logList widget.List
 	status  string
@@ -902,6 +904,15 @@ func (g *guiState) pageSettings(gtx layout.Context) layout.Dimensions {
 		g.saveFromEditors()
 		g.saveMsg = "已保存"
 	}
+	if g.shortcutBtn.Clicked(gtx) {
+		if lnk, err := createDesktopShortcut(); err != nil {
+			g.shortcutMsg = err.Error()
+			logf("[快捷方式] %v", err)
+		} else {
+			g.shortcutMsg = "已创建桌面快捷方式：" + lnk
+			logf("[快捷方式] 已创建 %s", lnk)
+		}
+	}
 	field := func(label string, ed *widget.Editor, hint string) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -935,6 +946,27 @@ func (g *guiState) pageSettings(gtx layout.Context) layout.Dimensions {
 				layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.label(gtx, 14, colAmber, g.saveMsg) }),
 			)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return g.btn(gtx, &g.shortcutBtn, "在桌面创建快捷方式", false)
+							}),
+						)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						msg := g.shortcutMsg
+						if msg == "" {
+							msg = "在桌面生成「Yousj Launcher」图标，双击就能打开"
+						}
+						return g.label(gtx, 13, colMuted, msg)
+					}),
+				)
+			})
 		},
 		section("已装游戏（卸载）", "卸载只删这个版本和它的实例，不影响其他版本和账号；存档默认保留"),
 	}
