@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Self-update: only the EXE is replaced. All user data (account, installed
@@ -98,21 +99,14 @@ func checkAndUpdate() (string, error) {
 	if runtime.GOOS != "windows" {
 		return "", fmt.Errorf("自动更新只支持 Windows")
 	}
-	// Helper batch: wait for this process to exit, replace only the EXE
-	// (YousjData beside it is untouched), then start the new version.
-	bat := filepath.Join(updDir, "apply-update.bat")
-	script := "@echo off\r\n" +
-		"ping -n 3 127.0.0.1 >nul\r\n" +
-		fmt.Sprintf("copy /y \"%s\" \"%s\" >nul\r\n", newExe, exePath) +
-		fmt.Sprintf("start \"\" \"%s\"\r\n", exePath) +
-		"del \"%~f0\"\r\n"
-	if err := os.WriteFile(bat, []byte(script), 0o644); err != nil {
-		return "", err
-	}
-	cmd := exec.Command("cmd", "/c", "start", "/min", "", bat)
+	// No batch script: cmd.exe reads .bat files in the legacy code page,
+	// which garbles Chinese install paths (e.g. 迅雷下载). Instead the
+	// freshly downloaded EXE runs in helper mode; paths travel as native
+	// Unicode process arguments, so any install folder works.
+	cmd := exec.Command(newExe, applyUpdateArg, exePath)
 	cmd.Dir = updDir
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("启动更新脚本失败：%v", err)
+		return "", fmt.Errorf("启动更新助手失败：%v", err)
 	}
 	logf("[更新] 新版 v%s 已下载，重启中，数据目录 %s 原样保留", cfg.LatestVersion, dataDir)
 	os.Exit(0)
@@ -145,4 +139,90 @@ func extractExeFromZip(zipPath, dest string) error {
 		}
 	}
 	return fmt.Errorf("更新包里没有 YousjLauncher.exe")
+}
+
+// applyUpdateArg switches the freshly downloaded EXE into self-update
+// helper mode: wait for the old process to exit, replace only the target
+// EXE (YousjData beside it is untouched), then start the new version.
+const applyUpdateArg = "--yousj-apply-update"
+
+// maybeRunUpdateHelper handles helper mode at process start. It returns
+// true when this process was the helper and must not open the GUI.
+func maybeRunUpdateHelper() bool {
+	if len(os.Args) < 3 || os.Args[1] != applyUpdateArg {
+		return false
+	}
+	target := os.Args[2]
+	if err := applyUpdate(target); err != nil {
+		// Leave a trace next to the helper and try to start whatever
+		// EXE is at the target so the user is not left with nothing.
+		if self, e := os.Executable(); e == nil {
+			os.WriteFile(filepath.Join(filepath.Dir(self), "update-error.txt"),
+				[]byte(err.Error()), 0o644)
+		}
+		startExe(target)
+	}
+	return true
+}
+
+func applyUpdate(target string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(filepath.Base(target), "YousjLauncher.exe") {
+		return fmt.Errorf("更新目标不对：%s", target)
+	}
+	if strings.EqualFold(self, target) {
+		return startExe(target)
+	}
+	// The old process exits right after launching us; retry until its
+	// EXE is unlocked, then swap atomically via a temp file beside it.
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		err = replaceExecutable(self, target)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("替换旧版失败：%v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return startExe(target)
+}
+
+// replaceExecutable copies src over dst through a temp file in dst's
+// folder, so a failed copy never leaves a half-written EXE behind.
+func replaceExecutable(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := dst + ".update-tmp"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func startExe(path string) error {
+	cmd := exec.Command(path)
+	cmd.Dir = filepath.Dir(path)
+	return cmd.Start()
 }
