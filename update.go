@@ -60,7 +60,10 @@ func versionNewer(latest, current string) bool {
 }
 
 // checkAndUpdate returns a status message. When a newer version exists it
-// downloads it, swaps the EXE and restarts (this process exits).
+// downloads the EXE installer package and launches it; the user walks the
+// install/upgrade wizard themselves (choose path, tick options, overwrite
+// the old version). No silent background replacement. The installer
+// preserves all data: downloaded Minecraft versions, saves, mods, settings.
 func checkAndUpdate() (string, error) {
 	cfg, err := fetchRemoteConfigFresh()
 	if err != nil {
@@ -69,52 +72,27 @@ func checkAndUpdate() (string, error) {
 	if cfg.LatestVersion == "" || !versionNewer(cfg.LatestVersion, launcherVersion) {
 		return "已是最新版 v" + launcherVersion, nil
 	}
-	// downloadUrl points at the installer; auto-update swaps the EXE from
-	// the portable zip when available.
-	updateURL := cfg.PortableURL
-	if updateURL == "" {
-		updateURL = cfg.DownloadURL
+	if cfg.DownloadURL == "" {
+		return "", fmt.Errorf("有新版 v%s，但远程配置没填安装包地址", cfg.LatestVersion)
 	}
-	if updateURL == "" {
-		return "", fmt.Errorf("有新版 v%s，但远程配置没填下载地址", cfg.LatestVersion)
-	}
-	setJob("running", "更新", "下载 v"+cfg.LatestVersion+"…", 20)
+	setJob("running", "更新", "下载 v"+cfg.LatestVersion+" 安装包…", 20)
 	updDir := filepath.Join(dataDir, "update")
 	os.MkdirAll(updDir, 0o755)
-	zipPath := filepath.Join(updDir, "YousjLauncher-v"+cfg.LatestVersion+".zip")
-	// Always fetch fresh; remove any stale partial from a previous try.
-	os.Remove(zipPath)
-	if err := downloadFile(updateURL, zipPath, ""); err != nil {
-		return "", fmt.Errorf("下载更新失败：%v", err)
+	setupPath := filepath.Join(updDir, "YousjLauncher-Setup-v"+cfg.LatestVersion+".exe")
+	os.Remove(setupPath)
+	if err := downloadFile(cfg.DownloadURL, setupPath, ""); err != nil {
+		return "", fmt.Errorf("下载安装包失败：%v", err)
 	}
-	newExe := filepath.Join(updDir, "YousjLauncher-new.exe")
-	if err := extractExeFromZip(zipPath, newExe); err != nil {
-		return "", err
-	}
-	// Back up account/settings before swapping (data dir itself is kept).
-	backupDir := filepath.Join(updDir, "backup-data")
-	os.MkdirAll(backupDir, 0o755)
-	for _, name := range []string{"settings.json", "microsoft-session.json"} {
-		copyFile(filepath.Join(dataDir, name), filepath.Join(backupDir, name))
-	}
-	exePath, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	setJob("running", "更新", "v"+cfg.LatestVersion+" 下载完成，正在重启新版，数据保留…", 90)
 	if runtime.GOOS != "windows" {
 		return "", fmt.Errorf("自动更新只支持 Windows")
 	}
-	// No batch script: cmd.exe reads .bat files in the legacy code page,
-	// which garbles Chinese install paths (e.g. 迅雷下载). Instead the
-	// freshly downloaded EXE runs in helper mode; paths travel as native
-	// Unicode process arguments, so any install folder works.
-	cmd := exec.Command(newExe, applyUpdateArg, exePath)
+	setJob("running", "更新", "安装包已下载，正在打开安装引导，数据保留…", 90)
+	cmd := exec.Command(setupPath)
 	cmd.Dir = updDir
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("启动更新助手失败：%v", err)
+		return "", fmt.Errorf("打开安装包失败：%v", err)
 	}
-	logf("[更新] 新版 v%s 已下载，重启中，数据目录 %s 原样保留", cfg.LatestVersion, dataDir)
+	logf("[更新] v%s 安装包已打开，用户走安装/覆盖升级流程，数据目录 %s 原样保留", cfg.LatestVersion, dataDir)
 	os.Exit(0)
 	return "", nil
 }

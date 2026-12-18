@@ -30,8 +30,8 @@ const (
 	manifestURL     = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 	fabricMeta      = "https://meta.fabricmc.net/v2"
 	modrinthAPI     = "https://api.modrinth.com/v2"
-	userAgent       = "YousjLauncher/1.0.8 (yousj.cc)"
-	launcherVersion = "1.0.8"
+	userAgent       = "YousjLauncher/1.0.9 (yousj.cc)"
+	launcherVersion = "1.0.9"
 	// Default Azure app for Microsoft sign-in (personal accounts,
 	// public client flow). Users can override it in settings.
 	defaultAzureClientID = "3b46c882-2f59-410a-837a-08ab40995fe8"
@@ -1045,6 +1045,9 @@ func buildLaunchCommand(id string) (string, []string, error) {
 	os.MkdirAll(filepath.Join(gameDir, "mods"), 0o755)
 	nativesDir := filepath.Join(versionsDir(), id, "natives")
 	os.MkdirAll(nativesDir, 0o755)
+	// 26.x passes -Djava.library.path=${natives_directory}/java; make
+	// sure that exact directory exists and holds the DLLs too.
+	os.MkdirAll(filepath.Join(nativesDir, "java"), 0o755)
 
 	sep := ":"
 	if runtime.GOOS == "windows" {
@@ -1073,7 +1076,18 @@ func buildLaunchCommand(id string) (string, []string, error) {
 		full := filepath.Join(librariesDir(), filepath.FromSlash(p))
 		isNative := strings.Contains(lib.Name, "natives-")
 		if isNative {
+			// Download the x64 natives jar if missing (partial/imported
+			// installs), extract DLLs, and also put the jar on the
+			// classpath so LWJGL can extract from it as a fallback.
+			if _, err := os.Stat(full); err != nil {
+				if _, u, sha := libArtifact(lib); u != "" {
+					os.MkdirAll(filepath.Dir(full), 0o755)
+					downloadFile(u, full, sha)
+				}
+			}
 			extractNatives(full, nativesDir)
+			extractNatives(full, filepath.Join(nativesDir, "java"))
+			cp = append(cp, full)
 			continue
 		}
 		cp = append(cp, full)
@@ -1081,7 +1095,14 @@ func buildLaunchCommand(id string) (string, []string, error) {
 			if cls, ok := lib.Natives[osName()]; ok {
 				cls = strings.ReplaceAll(cls, "${arch}", "64")
 				if a := lib.Downloads.Classifiers[cls]; a != nil {
-					extractNatives(filepath.Join(librariesDir(), filepath.FromSlash(a.Path)), nativesDir)
+					njar := filepath.Join(librariesDir(), filepath.FromSlash(a.Path))
+					if _, err := os.Stat(njar); err != nil && a.URL != "" {
+						os.MkdirAll(filepath.Dir(njar), 0o755)
+						downloadFile(a.URL, njar, a.Sha1)
+					}
+					extractNatives(njar, nativesDir)
+					extractNatives(njar, filepath.Join(nativesDir, "java"))
+					cp = append(cp, njar)
 				}
 			}
 		}
@@ -1157,8 +1178,12 @@ func buildLaunchCommand(id string) (string, []string, error) {
 		args = append(args, sub(a))
 	}
 	if !hasCP {
-		args = append(args, "-Djava.library.path="+nativesDir, "-cp", classpath)
+		args = append(args, "-cp", classpath)
 	}
+	// Always set java.library.path ourselves, after the version's JVM
+	// args, pointing at the real directory holding the extracted DLLs.
+	// (26.x sets ${natives_directory}/java which may not exist.)
+	args = append(args, "-Djava.library.path="+nativesDir)
 	args = append(args, v.MainClass)
 	if len(gameArgs) > 0 {
 		for _, a := range gameArgs {
@@ -1763,6 +1788,7 @@ func main() {
 	loadSettings()
 	loadMSSession()
 	go fetchRemoteConfig()
+	maybeImportOnFirstRun()
 	logf("Yousj Launcher 启动，数据目录 %s", dataDir)
 	logf("原生窗口版：离线单机和我们自己的服务器能玩，正版登录后可进正版服务器")
 

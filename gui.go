@@ -113,6 +113,11 @@ type guiState struct {
 	saveMsg                string
 	shortcutBtn            widget.Clickable
 	shortcutMsg            string
+	importBtn              widget.Clickable
+	importMsg              string
+	joinPick               bool
+	joinClicks             []widget.Clickable
+	joinCancel             widget.Clickable
 
 	logList    widget.List
 	copyLogBtn widget.Clickable
@@ -864,27 +869,68 @@ func (g *guiState) pageServers(gtx layout.Context) layout.Dimensions {
 	if len(g.serverClicks) < len(servers) {
 		g.serverClicks = make([]widget.Clickable, len(servers))
 	}
+	if g.joinPick {
+		// Pick which installed version to launch into the server.
+		if len(g.joinClicks) < len(g.installed) {
+			g.joinClicks = make([]widget.Clickable, len(g.installed))
+		}
+		if g.joinCancel.Clicked(gtx) {
+			g.joinPick = false
+		}
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "用哪个版本进服务器") }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return g.label(gtx, 14, colMuted, "选一个已装版本，启动后自动进 yousj.cc:25565")
+			}),
+			layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
+		}
+		if len(g.installed) == 0 {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return g.label(gtx, 15, colCream, "还没装游戏版本，先去「版本下载」下一个，或在设置里检测导入已有版本")
+			}))
+		}
+		for i := range g.installed {
+			i := i
+			iv := g.installed[i]
+			if g.joinClicks[i].Clicked(gtx) {
+				g.joinPick = false
+				g.selected = iv.ID
+				g.saveFromEditors()
+				id := iv.ID
+				go func() {
+					if err := launchGame(id, true); err != nil {
+						failJob("进服务器", err)
+					}
+				}()
+			}
+			label := iv.ID + "（" + iv.Loader + "）"
+			if iv.Mods > 0 {
+				label += " · 模组 " + strconv.Itoa(iv.Mods) + " 个"
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return g.rowBtn(gtx, &g.joinClicks[i], label, iv.ID == g.selected)
+				})
+			}))
+		}
+		children = append(children,
+			layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.btn(gtx, &g.joinCancel, "取消", false) }),
+		)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return g.heading(gtx, "服务器") }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return g.label(gtx, 14, colMuted, "点服务器直接启动游戏并自动进联机，离线账号也能进")
+			return g.label(gtx, 14, colMuted, "点服务器先选版本，再启动游戏自动进联机，离线账号也能进")
 		}),
 		layout.Rigid(layout.Spacer{Height: unit.Dp(14)}.Layout),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return material.List(g.th, &g.serverList).Layout(gtx, len(servers), func(gtx layout.Context, i int) layout.Dimensions {
 				s := servers[i]
 				if g.serverClicks[i].Clicked(gtx) {
-					if g.selected == "" {
-						g.status = "先下载一个游戏版本"
-					} else {
-						g.saveFromEditors()
-						id := g.selected
-						go func() {
-							if err := launchGame(id, true); err != nil {
-								failJob("进服务器", err)
-							}
-						}()
-					}
+					g.refreshInstalled()
+					g.joinPick = true
 				}
 				return g.rowBtn(gtx, &g.serverClicks[i],
 					fmt.Sprintf("%s   %s:%d   %s", s.Name, s.Host, s.Port, s.Desc), true)
@@ -905,6 +951,18 @@ func (g *guiState) pageSettings(gtx layout.Context) layout.Dimensions {
 	if g.saveBtn.Clicked(gtx) {
 		g.saveFromEditors()
 		g.saveMsg = "已保存"
+	}
+	if g.importBtn.Clicked(gtx) {
+		g.importMsg = "正在检测官方启动器 / PCL / HMCL 的已有版本…"
+		go func() {
+			imported := importExistingVersions()
+			if len(imported) == 0 {
+				g.importMsg = "没检测到新的已有版本"
+			} else {
+				g.importMsg = "已导入：" + joinComma(imported)
+			}
+			g.refreshInstalled()
+		}()
 	}
 	if g.shortcutBtn.Clicked(gtx) {
 		if lnk, err := createDesktopShortcut(); err != nil {
@@ -964,6 +1022,23 @@ func (g *guiState) pageSettings(gtx layout.Context) layout.Dimensions {
 						msg := g.shortcutMsg
 						if msg == "" {
 							msg = "在桌面生成「Yousj Launcher」图标，双击就能打开"
+						}
+						return g.label(gtx, 13, colMuted, msg)
+					}),
+				)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(14)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return g.btn(gtx, &g.importBtn, "检测导入已有版本", false)
+					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						msg := g.importMsg
+						if msg == "" {
+							msg = "检测官方启动器、PCL、HMCL 等目录里已下载的版本，导入后直接启动不用重下"
 						}
 						return g.label(gtx, 13, colMuted, msg)
 					}),
