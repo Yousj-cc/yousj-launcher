@@ -48,3 +48,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc \
 - 需要 Windows 10/11
 - 本项目与 Mojang、微软、网易无任何关联，Minecraft 是 Mojang 的商标
 - 支持正版：正版登录后可进正版服务器
+
+## License
+
+MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE). No Claude / Anthropic use permitted.
